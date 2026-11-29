@@ -3,7 +3,8 @@
 Roblox Top-100 Trending Tracker
 -------------------------------
 Runs every few minutes (GitHub Actions). Each run it:
-  1. Pulls Roblox's "Top Trending" sort (top 100 experiences) + live player counts
+  1. Pulls Roblox's "Top Trending" sort (top 100 experiences) + live player counts,
+     and builds a "Top 200 Most Played" list (alerts when a game enters it)
   2. Spots games that are NEW to the top 100
   3. Alerts when a new game's player count grows massively in a short time
   4. Counts how many other Roblox games have a similar name
@@ -52,6 +53,8 @@ HISTORY_HOURS = env("HISTORY_HOURS", 24.0)
 NEW_LIST_MAX_AGE_DAYS = env("NEW_LIST_MAX_AGE_DAYS", 30.0)  # age limit for the "new & most played" list
 ENTRY_ALERT_MAX_AGE_DAYS = env("ENTRY_ALERT_MAX_AGE_DAYS", 10.0)  # alert as soon as a game this young enters a list (0 = off)
 MAX_AGE_DAYS = env("MAX_AGE_DAYS", 30.0)          # only alert for games created this recently (0 = off)
+TOP200_N = env("TOP200_N", 200)                   # size of the "most played" list (0 = list off)
+TOP200_ENTRY_MAX_AGE_DAYS = env("TOP200_ENTRY_MAX_AGE_DAYS", MAX_AGE_DAYS)  # alert when a game this young enters it (0 = any age)
 SIMILAR_THRESHOLD = env("SIMILAR_THRESHOLD", 0.6)
 SEARCH_PAGES = env("SEARCH_PAGES", 3)
 SIMILAR_LOOKUPS_PER_RUN = env("SIMILAR_LOOKUPS_PER_RUN", 4)  # extra lookups for the dashboard (alerts always get one)
@@ -128,10 +131,15 @@ def walk_games(obj, out):
             walk_games(v, out)
 
 
-def fetch_new_played(st):
-    """Most-played games created in the last NEW_LIST_MAX_AGE_DAYS days.
-    Roblox's lists are only ~100 deep, so pool every list on the home page,
-    keep the young games and rank them by live players."""
+_pool = {}
+
+
+def fetch_pool(st):
+    """Every game we can find, with live player counts (built once per run).
+    Roblox's lists are only ~100 deep, so pool every list on the home page plus
+    the main lists across devices and countries."""
+    if "games" in _pool:
+        return _pool["games"]
     pool = {}
     cache = st.setdefault("pool", {"refreshedAt": 0, "ids": []})
     try:
@@ -146,12 +154,14 @@ def fetch_new_played(st):
                 pool.setdefault(g["universeId"], g)
         except Exception as e:
             print(f"sort {sid} failed:", e)
-    if NOW - cache["refreshedAt"] > WIDE_SCAN_MINUTES * 60:  # wider scan, every 30 min, time-limited
+    first_top = TOP200_N > 0 and "topIds" not in cache  # first run of the top 200: scan wide so the baseline is complete
+    if first_top or NOW - cache["refreshedAt"] > WIDE_SCAN_MINUTES * 60:  # wider scan, every 30 min, time-limited
         start, n = time.time(), 0
+        budget = WIDE_SCAN_BUDGET_SEC * (2 if first_top else 1)
         for sid in POOL_SORTS:
             for device in POOL_DEVICES:
                 for country in ["all"] + [c.strip() for c in POOL_COUNTRIES if c.strip()]:
-                    if (device, country) == ("computer", "all") or time.time() - start > WIDE_SCAN_BUDGET_SEC:
+                    if (device, country) == ("computer", "all") or time.time() - start > budget:
                         continue
                     try:
                         for g in fetch_top(sid, device, country, tries=1):
@@ -162,18 +172,39 @@ def fetch_new_played(st):
                     time.sleep(0.5)
         cache["refreshedAt"] = NOW
         print(f"wide scan: {n} lists in {time.time() - start:.0f}s")
-    for uid in cache["ids"]:  # young games found by earlier scans: re-check their live players
+    for uid in cache["ids"] + cache.get("topIds", []):  # found by earlier scans: re-check their live players
         pool.setdefault(uid, {"universeId": uid})
-    games = enrich(list(pool.values()), icons=False)
+    games = [g for g in enrich(list(pool.values()), icons=False) if g["created"]]  # no details = can't rank it
+    games.sort(key=lambda g: -g["players"])
     young = [g for g in games if (age_days(g) is not None and age_days(g) <= NEW_LIST_MAX_AGE_DAYS)]
-    young.sort(key=lambda g: -g["players"])
     cache["ids"] = [g["universeId"] for g in young[:500]]
-    young = young[:TOP_N]
-    add_icons(young)
-    for i, g in enumerate(young, 1):
+    if TOP200_N > 0:
+        cache["topIds"] = [g["universeId"] for g in games[:TOP200_N * 2]]
+    print(f"pool: {len(games)} games with live player counts")
+    _pool["games"] = games
+    return games
+
+
+def ranked(games, n):
+    """Top n of an already-sorted list, as fresh copies with rank + icon."""
+    out = [dict(g) for g in games[:n]]
+    add_icons(out)
+    for i, g in enumerate(out, 1):
         g["rank"] = i
-    print(f"new & most played: {len(pool)} games pooled, {len(young)} created in the last {NEW_LIST_MAX_AGE_DAYS:g} days")
+    return out
+
+
+def fetch_new_played(st):
+    """Most-played games created in the last NEW_LIST_MAX_AGE_DAYS days."""
+    young = ranked([g for g in fetch_pool(st)
+                    if age_days(g) is not None and age_days(g) <= NEW_LIST_MAX_AGE_DAYS], TOP_N)
+    print(f"new & most played: {len(young)} created in the last {NEW_LIST_MAX_AGE_DAYS:g} days")
     return young
+
+
+def fetch_top_played(st):
+    """The TOP200_N most-played games on Roblox right now, by live players."""
+    return ranked(fetch_pool(st), TOP200_N)
 
 
 def add_icons(games):
@@ -351,15 +382,6 @@ def is_spike(game, hist, entered_at):
         return (f"{e['to'] / e['from']:.1f}× since entering the list ({e['from']:,} → {e['to']:,})",
                 surge_start(hist, entered_at - 1))
     return None, None
-    if game["players"] < MIN_PLAYERS:
-        return None
-    w = growth(hist, NOW - SPIKE_WINDOW_MIN * 60 - 90)
-    if w and w["gain"] >= SPIKE_MIN_GAIN and w["pct"] is not None and w["pct"] >= SPIKE_PCT:
-        return f"+{w['pct']:.0f}% in {w['minutes']} min ({w['from']:,} → {w['to']:,})"
-    e = growth(hist, entered_at - 1)
-    if e and e["from"] and e["to"] >= 2 * e["from"] and e["gain"] >= SPIKE_MIN_GAIN:
-        return f"{e['to'] / e['from']:.1f}× since entering the list ({e['from']:,} → {e['to']:,})"
-    return None
 
 
 def age_days(game):
@@ -390,7 +412,7 @@ def alert_text(a):
            f"{s['count']} similar names found (out of {s['scanned']} search results), "
            f"{s['inTop']} also in this top list")
     kind = a.get("kind")
-    first = {"entry": f"{a['name']} just entered the list!",
+    first = {"entry": f"{a['name']} just entered {a.get('entryOf', 'the list')}!",
              "trend": f"{a['name']} is blowing up on Steam - no big Roblox game yet!"}.get(kind, f"{a['name']} is blowing up!")
     lines = [first,
              f"{'Growth' if kind == 'spike' else 'Why'}: {a['reason']}",
@@ -442,7 +464,7 @@ def send_ntfy(a):
         return
     server = env("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
     entry = a.get("kind") == "entry"
-    title = {"entry": f"New game entered: {a['name']}", "trend": f"Trend idea (no Roblox game yet): {a['name']}"}.get(
+    title = {"entry": f"{'Entered the top ' + str(TOP200_N) if a.get('list') == 'top200' else 'New game entered'}: {a['name']}", "trend": f"Trend idea (no Roblox game yet): {a['name']}"}.get(
         a.get("kind"), f"Trending spike: {a['name']}")
     body = {"topic": topic, "title": title[:200],
             "message": alert_text(a), "click": a["url"], "tags": ["new" if entry else "rocket"], "priority": 4}
@@ -462,7 +484,7 @@ def send_email(a):
     user, pw = os.environ.get("SMTP_USER", ""), os.environ.get("SMTP_PASS", "")
     msg = EmailMessage()
     msg["Subject"] = (f"🔥 Trend idea, no Roblox game yet: {a['name']}" if a.get("kind") == "trend"
-                      else f"🆕 New Roblox game entered the list: {a['name']}" if a.get("kind") == "entry"
+                      else f"🆕 Roblox game entered {a.get('entryOf', 'the list')}: {a['name']}" if a.get("kind") == "entry"
                       else f"🚀 Roblox trending spike: {a['name']}")
     msg["From"] = env("EMAIL_FROM", user)
     msg["To"] = to
@@ -525,6 +547,8 @@ LISTS = [
     ("upcoming", "Up and Coming", lambda: enrich(fetch_top("up-and-coming"))),
     ("newPlayed2", f"New & Most Played (under {NEW_LIST_MAX_AGE_DAYS:g} days)", lambda: fetch_new_played(STATE)),
 ]
+if TOP200_N > 0:
+    LISTS.append(("top200", f"Top {TOP200_N} Most Played", lambda: fetch_top_played(STATE)))
 
 
 def process_list(key, title, top, ls, last_alert, run_alerts):
@@ -553,14 +577,24 @@ def process_list(key, title, top, ls, last_alert, run_alerts):
         g["growthEntry"] = growth(hist, entered - 1) if entered else None
 
         age = age_days(g)
-        if (not bootstrap and entered == NOW and ENTRY_ALERT_MAX_AGE_DAYS > 0
-                and age is not None and age <= ENTRY_ALERT_MAX_AGE_DAYS):
-            key_e = uid + ":entry"
-            if key_e in run_alerts:
+        if key == "top200":  # every game young enough that enters the top 200 alerts
+            entry_ok = TOP200_ENTRY_MAX_AGE_DAYS <= 0 or (age is not None and age <= TOP200_ENTRY_MAX_AGE_DAYS)
+        else:
+            entry_ok = ENTRY_ALERT_MAX_AGE_DAYS > 0 and age is not None and age <= ENTRY_ALERT_MAX_AGE_DAYS
+        if not bootstrap and entered == NOW and entry_ok:
+            key_e = uid + (":top200" if key == "top200" else ":entry")
+            if key == "top200" and uid + ":entry" in run_alerts:  # already alerting as a new entry this run
+                run_alerts[uid + ":entry"]["listTitle"] += f" + {title}"
+                last_alert[key_e] = NOW
+            elif key_e in run_alerts:
                 run_alerts[key_e]["listTitle"] += f" + {title}"
             elif NOW - last_alert.get(key_e, 0) > 7 * 86400:
-                a = build_alert(g, f"Uploaded {age_text(g)}, just entered at #{g['rank']}", find_similar(g, top))
+                why = (f"Entered the top {TOP200_N} most played at #{g['rank']}" if key == "top200"
+                       else f"Uploaded {age_text(g)}, just entered at #{g['rank']}")
+                a = build_alert(g, why, find_similar(g, top))
                 a["kind"], a["list"], a["listTitle"] = "entry", key, title
+                if key == "top200":
+                    a["entryOf"] = f"the top {TOP200_N} most played"
                 a["timing"] = timing_text(entered, None)
                 ls["similar"][uid] = a["similar"]
                 last_alert[key_e] = NOW

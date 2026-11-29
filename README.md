@@ -1,11 +1,14 @@
 # 🚀 Roblox Trend Tracker
 
-Runs 24/7 for free on GitHub. About every 5 minutes it checks three lists:
+Runs 24/7 for free on GitHub. About every 5 minutes it checks four lists:
 - **Top Trending:** Roblox's top 100 trending games
 - **Up and Coming:** Roblox's Up-and-Coming list
 - **New & Most Played:** the most-played games created in the last 30 days. Roblox's own lists only go ~100 deep, so the tracker pools Roblox's Trending, Most Played and Up-and-Coming lists across 10 countries and computer + phone (plus the home page), keeps the ones under 30 days old and ranks them by live players. This list can hold fewer than 100 games.
+- **Top 200 Most Played:** the 200 games with the most live players. Roblox has no top-200 chart (its lists stop at ~100), so this is built from the same pool as New & Most Played, ranked by live players. The main lists refresh every run and the wider country/phone scan every 30 minutes.
 
 Both lists use the same alert rules, and a game in both lists only alerts once.
+
+**Top 200 alerts:** you get an alert as soon as a game **under 30 days old** enters the Top 200 Most Played (it must not have been in it during the last 7 days). The first run only saves a baseline.
 
 **New-entry alerts:** you also get an alert as soon as a game **under 10 days old** enters either list, even before it spikes. When a **new game enters the top 100** and its player count **grows massively in a short time**, it alerts you and tells you **how many other games have a similar name**.
 
@@ -80,6 +83,8 @@ To change the defaults, go to **Settings → Secrets and variables → Actions �
 | `SPIKE_MIN_GAIN` | `500` | Minimum number of extra players |
 | `NEW_LIST_MAX_AGE_DAYS` | `30` | Age limit for the New & Most Played list |
 | `ENTRY_ALERT_MAX_AGE_DAYS` | `10` | Alert when a game this young enters a list (`0` = off) |
+| `TOP200_N` | `200` | Size of the Top Most Played list (`0` = list off) |
+| `TOP200_ENTRY_MAX_AGE_DAYS` | `30` | Alert when a game this young enters the Top 200 (`0` = any age) |
 | `STEAM_MAX_AGE_DAYS` | `60` | Only Steam games released within this many days |
 | `STEAM_MIN_PLAYERS` | `3000` | Minimum Steam players for a trend idea |
 | `ROBLOX_OPEN_MAX_PLAYERS` | `2000` | A trend is "open" if no Roblox look-alike has this many players |
