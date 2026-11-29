@@ -84,6 +84,7 @@ To change the defaults, go to **Settings → Secrets and variables → Actions �
 | `NEW_LIST_MAX_AGE_DAYS` | `30` | Age limit for the New & Most Played list |
 | `ENTRY_ALERT_MAX_AGE_DAYS` | `10` | Alert when a game this young enters a list (`0` = off) |
 | `WIDE_SCAN_MINUTES` | `0` | Minutes between scans of the other countries and phone lists (`0` = every run) |
+| `WIDE_SCAN_BUDGET_SEC` | `90` | The scan of the other countries and phone lists stops after this many seconds |
 | `TOP200_N` | `200` | Size of the Top Most Played list (`0` = list off) |
 | `TOP200_ENTRY_MAX_AGE_DAYS` | `30` | Alert when a game this young enters the Top 200 (`0` = any age) |
 | `STEAM_MAX_AGE_DAYS` | `60` | Only Steam games released within this many days |

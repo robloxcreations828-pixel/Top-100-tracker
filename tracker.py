@@ -116,7 +116,7 @@ POOL_SORTS = ["top-playing-now", "top-trending", "up-and-coming"]
 POOL_DEVICES = ["computer", "phone"]
 POOL_COUNTRIES = env("POOL_COUNTRIES", "us,gb,br,ph,de").split(",")
 WIDE_SCAN_MINUTES = env("WIDE_SCAN_MINUTES", 0)    # minutes between scans of other countries/devices (0 = every run)
-WIDE_SCAN_BUDGET_SEC = env("WIDE_SCAN_BUDGET_SEC", 60)
+WIDE_SCAN_BUDGET_SEC = env("WIDE_SCAN_BUDGET_SEC", 90)   # the wider scan stops after this many seconds
 
 
 def walk_games(obj, out):
@@ -157,7 +157,7 @@ def fetch_pool(st):
     first_top = TOP200_N > 0 and "topIds" not in cache  # first run of the top 200: scan wide so the baseline is complete
     if first_top or NOW - cache["refreshedAt"] > WIDE_SCAN_MINUTES * 60:  # wider scan (other countries + phone), time-limited
         start, n = time.time(), 0
-        budget = WIDE_SCAN_BUDGET_SEC * (2 if first_top else 1)
+        budget = WIDE_SCAN_BUDGET_SEC
         for sid in POOL_SORTS:
             for device in POOL_DEVICES:
                 for country in ["all"] + [c.strip() for c in POOL_COUNTRIES if c.strip()]:

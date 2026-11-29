@@ -59,6 +59,7 @@ jobs:
           ENTRY_ALERT_MAX_AGE_DAYS: ${{ vars.ENTRY_ALERT_MAX_AGE_DAYS }}
           NEW_LIST_MAX_AGE_DAYS: ${{ vars.NEW_LIST_MAX_AGE_DAYS }}
           WIDE_SCAN_MINUTES: ${{ vars.WIDE_SCAN_MINUTES }}
+          WIDE_SCAN_BUDGET_SEC: ${{ vars.WIDE_SCAN_BUDGET_SEC }}
           TOP200_N: ${{ vars.TOP200_N }}
           TOP200_ENTRY_MAX_AGE_DAYS: ${{ vars.TOP200_ENTRY_MAX_AGE_DAYS }}
         run: python tracker.py ${{ inputs.test_alert && '--test-alert' || '' }}
